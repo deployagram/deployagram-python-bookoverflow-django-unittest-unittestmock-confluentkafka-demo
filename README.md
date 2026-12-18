@@ -36,10 +36,10 @@ bookoverflow_project/
     urls.py           the one route
     wsgi.py           the WSGI application
 tests/
-    __init__.py       sets up Django for the tests
-    support.py        the book and address the tests use, and the client
+    __init__.py       sets up Django for the tests, and the Deployagram Collector for the run
+    support.py        the book and address the tests use, and the client that records the reader's call
     test_suggestion.py     service tests: the book, the publish, and the 400 and 500 responses
-    kafka_stack.py         the Testcontainers set-up for Kafka, and the test's reader
+    kafka_stack.py         the Testcontainers set-up for Kafka, on a network of its own, and the test's reader
     test_kafka_publish.py  the suggestion is read back from the topic as JSON
 ```
 
@@ -59,6 +59,23 @@ python3.13 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 .venv/bin/python -m unittest
 ```
+
+## Deployagram
+
+The tests are instrumented with Deployagram. The calls are recorded on the Collector:
+
+| Call | How it is recorded |
+|---|---|
+| AliceA to BookOverflow (the HTTP call) | The test records it, through `ask_bookoverflow` in `tests/support.py` |
+| BookOverflow to ClassicBooks (the HTTP client) | `deployagram-unittest-mock` records each call to the replaced `requests.get`, from the mock |
+| BookOverflow to `SuppliedSuggestionsTopic` (the produced message) | `deployagram-confluent-kafka` records each message once the broker acknowledges it |
+
+There is no Proxy, so the run does not start one. The Collector is started (or the shared one is reused) in Kafka runtime
+mode. The Kafka test starts Kafka in Docker on a network of its own, attaches the Collector to that network, and detaches it at the end.
+
+To run the tests with Deployagram, copy the `.env` and `.deployagram` files into this folder. Neither is checked in.
+
+The `deployagram-*` packages (`deployagram-environment`, `deployagram-kafka`, `deployagram-confluent-kafka`, `deployagram-unittest`, `deployagram-unittest-mock`, `deployagram-core`, `deployagram-logger-client`) are pinned in `requirements.txt`, so `pip install -r requirements.txt` installs them from PyPI.
 
 ## License Files
 

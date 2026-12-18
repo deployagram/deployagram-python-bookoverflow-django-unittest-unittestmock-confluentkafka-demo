@@ -1,17 +1,29 @@
 import json
-import unittest
 from unittest import mock
 
-from tests.support import BOOK, CLASSIC_BOOKS_URL, READER_EMAIL, bookoverflow_client
+from deployagram_unittest import DeployagramTestCase
+from deployagram_unittest_mock import RecordingMock
+
+from tests.support import BOOK, CALLEE, CLASSIC_BOOKS_URL, READER_EMAIL, ask_bookoverflow, deployagram_logger
 
 
-class SuggestionTest(unittest.TestCase):
+class SuggestionTest(DeployagramTestCase):
+    """Given BookOverflow is running in-process. ClassicBooks is replaced with a mock that records its calls as BookOverflow -> ClassicBooks."""
+
+    deployagram_name = CALLEE
+    deployagram_proxy = False
+
+    def setUp(self):
+        super().setUp()
+        self.logger = deployagram_logger()
+        self.classic_books = RecordingMock(self.logger, caller=CALLEE, callee="ClassicBooks")
+
     def test_a_reader_gets_a_book_and_the_suggestion_is_published(self):
         published = []
-        classic_books = given_classic_books_has_a_book()
+        classic_books = given_classic_books_has_a_book(self.classic_books)
 
         with mock.patch("bookoverflow.delivery.publish", side_effect=published.append), classic_books:
-            response = when_a_reader_asks_for_a_suggestion()
+            response = when_a_reader_asks_for_a_suggestion(self.logger)
 
         then_the_reader_gets_the_book(response)
         then_the_suggestion_is_published(published)
@@ -20,44 +32,41 @@ class SuggestionTest(unittest.TestCase):
         published = []
 
         with mock.patch("bookoverflow.delivery.publish", side_effect=published.append):
-            response = when_a_reader_asks_without_an_email()
+            response = when_a_reader_asks_without_an_email(self.logger)
 
         then_the_request_is_bad_request(response)
         then_nothing_is_published(published)
 
     def test_a_classic_books_error_is_reported_and_nothing_is_published(self):
         published = []
-        classic_books = given_classic_books_fails()
+        classic_books = given_classic_books_fails(self.classic_books)
 
         with mock.patch("bookoverflow.delivery.publish", side_effect=published.append), classic_books:
-            response = when_a_reader_asks_for_a_suggestion()
+            response = when_a_reader_asks_for_a_suggestion(self.logger)
 
         then_the_server_reports_an_error(response)
         then_nothing_is_published(published)
 
 
-def given_classic_books_has_a_book():
-    """A patch of requests.get that answers the ClassicBooks call with the book, as JSON."""
-    answer = mock.Mock(status_code=200)
-    answer.json.return_value = BOOK
-    answer.raise_for_status.return_value = None
-    return mock.patch("bookoverflow.classic_books.requests.get", return_value=answer, autospec=False)
+def given_classic_books_has_a_book(classic_books: RecordingMock):
+    """The client function that BookOverflow calls is replaced, so the answer is the book, as JSON."""
+    return mock.patch("bookoverflow.classic_books.requests.get",
+                      side_effect=classic_books.responder("GET", CLASSIC_BOOKS_URL + "/ClassicBooks/random",
+                                                          json_body=BOOK))
 
 
-def given_classic_books_fails():
-    answer = mock.Mock(status_code=503)
-    answer.raise_for_status.side_effect = Exception("503 Server Error")
-    return mock.patch("bookoverflow.classic_books.requests.get", return_value=answer)
+def given_classic_books_fails(classic_books: RecordingMock):
+    return mock.patch("bookoverflow.classic_books.requests.get",
+                      side_effect=classic_books.responder("GET", CLASSIC_BOOKS_URL + "/ClassicBooks/random",
+                                                          status=503))
 
 
-def when_a_reader_asks_for_a_suggestion():
-    return bookoverflow_client().get(
-        "/BookOverflow/suggestion", {"email": READER_EMAIL}, HTTP_ACCEPT="application/json"
-    )
+def when_a_reader_asks_for_a_suggestion(logger):
+    return ask_bookoverflow(logger, query={"email": READER_EMAIL}, accept="application/json")
 
 
-def when_a_reader_asks_without_an_email():
-    return bookoverflow_client().get("/BookOverflow/suggestion", HTTP_ACCEPT="application/json")
+def when_a_reader_asks_without_an_email(logger):
+    return ask_bookoverflow(logger, accept="application/json")
 
 
 def then_the_reader_gets_the_book(response):
